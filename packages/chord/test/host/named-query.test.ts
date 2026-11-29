@@ -24,7 +24,17 @@ import { query } from "../../src/store/query.ts";
 import type { ChordStore } from "../../src/store/store.ts";
 import { defineTable } from "../../src/store/table.ts";
 import { evolveTable } from "../../src/store/table-evolve.ts";
-import { changesOf, delivered, expectCollected, failures, flushed, memoryStore, metered } from "../support.ts";
+import { COUNTS_COMPILES } from "../sqlite/helpers.ts";
+import {
+	changesOf,
+	compileCountingStore,
+	delivered,
+	expectCollected,
+	failures,
+	flushed,
+	memoryStore,
+	metered,
+} from "../support.ts";
 
 const Session = hostKind("session", { id: str() });
 const SessionColumns = defineColumns("sessions.columns", {
@@ -196,6 +206,43 @@ describe("a joined named query", () => {
 		await host.close(context);
 		await store.close(context);
 	});
+});
+
+describe("statements compiled per page and per run (D83)", () => {
+	// A bound `LIMIT ?` made SQLite compile a page's statement at every call.
+	it.skipIf(!COUNTS_COMPILES)(
+		"a page of another size compiles nothing once its statement is prepared (skipped where node:sqlite has no setAuthorizer)",
+		async () => {
+			const { store, compiles } = await compileCountingStore();
+			const { host } = await hosted(store);
+			const club = await host.get(Club, {}, context);
+			const first = await club.teams.ofTeam.page({ team: "u12" }, 1, context);
+			await club.teams.ofTeam.page({ team: "u12" }, 1, context, { after: first.next! });
+			const before = compiles();
+			const all = await club.teams.ofTeam.page({ team: "u12" }, 5, context);
+			const rest = await club.teams.ofTeam.page({ team: "u12" }, 3, context, { after: first.next! });
+			expect([all.items.length, rest.items.length, compiles() - before]).toEqual([2, 1, 0]);
+			await host.close(context);
+			await store.close(context);
+		},
+	);
+
+	// A named live query runs in its provider's commit step: its statement too is prepared once (review round 1).
+	it.skipIf(!COUNTS_COMPILES)(
+		"a named live query compiles nothing on a second write by its joined owner (skipped where node:sqlite has no setAuthorizer)",
+		async () => {
+			const { store, compiles } = await compileCountingStore();
+			const { host } = await hosted(store);
+			const page = await host.get(TeamPage, { team: "u12" }, context);
+			const sessions = await host.get(Sessions, {}, context);
+			await sessions.touch({ id: "s0", at: 9 }, context);
+			const before = compiles();
+			await sessions.touch({ id: "s0", at: 10 }, context);
+			expect([page.sessions.value.rows[0]?.touched, compiles() - before]).toEqual([10, 0]);
+			await host.close(context);
+			await store.close(context);
+		},
+	);
 });
 
 describe("the member check", () => {
@@ -512,9 +559,10 @@ describe("a provider's restart under its readers (code review rounds 1 and 2)", 
 		params: {},
 		members: { items: obj({ rows: arr(Item), more: bool() }) },
 	});
+	/** A screen's list, opened when it is held (it has params: no host-lifetime object, which opens at the load). */
 	const Screen = local("app.screen", {
 		version: 1,
-		params: {},
+		params: { view: str() },
 		members: { items: obj({ rows: arr(Item), moreAfter: bool() }), more: method() },
 	});
 	/** The old code's named queries, as each factory run declared them. */
@@ -648,7 +696,7 @@ describe("a provider's restart under its readers (code review rounds 1 and 2)", 
 			more = screen.more(context);
 		});
 		const { host, store, gates, close } = fixture;
-		const screen = await host.get(Screen, {}, context);
+		const screen = await host.get(Screen, { view: "v" }, context);
 		expect(screen.items.value).toEqual({ rows: [{ id: 1, text: "first" }], moreAfter: true });
 		await host.reload([provider(true), others], context);
 		await more;
@@ -725,7 +773,7 @@ describe("a provider's restart under its readers (code review rounds 1 and 2)", 
 	it("keeps nothing of the old code's named query once its readers read the successor's", async () => {
 		const { host, close } = await hosted_(async () => {});
 		const view = await host.get(View, {}, context);
-		const screen = await host.get(Screen, {}, context);
+		const screen = await host.get(Screen, { view: "v" }, context);
 		await host.reload([provider(true), others], context);
 		await flushed();
 		expect(view.items.value.rows).toHaveLength(2);

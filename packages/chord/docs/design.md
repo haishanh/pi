@@ -60,7 +60,7 @@ versions and adapters · 28 building: slices · 29 telemetry · 30 cost model ·
 | derive | a value computed from watchables |
 | named query | a query a store offers under a name, its argument schema in the contract (`queries`, `self.queries`, section 11; slice 14) |
 | live query | rows kept current by commits: the owner's own window (`self.query`), or a named query read by any object on the store's host (`self.liveQuery`) (section 11) |
-| list | a named query a screen loads more of: pages between fixed bookmarks, tiled (`self.list`, section 11; slice 14) |
+| list | a named query a screen loads more of: its rows from the start of the order through one end (`self.list`, section 11; slice 14) |
 | column set | the columns of a table its contract declares for other plugins' conditions and joins (`defineColumns`, section 10; slice 14) |
 | probe | one keyed statement by which a commit asks whether a written row can be in a read, before running the read again (section 10; slice 14) |
 | admission | a remote type's, or a route's, decision before anything is built or started: a typed value for the factory, or a denial (sections 3, 6; slice 14) |
@@ -1546,6 +1546,14 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
   runs. There is no second evaluator: the database decides with the real condition. The store's backend interface
   gains nothing SQL-specific. `deleteWhere`, an `updateWhere` of a column a read depends on, and a host data import
   or delete run every read of the table.
+- **A bound limit is `LIMIT +?` (D83, ERNDL-1297):** a statement whose limit is a parameter (a read's range, a page,
+  the engine's and the outbox's pages) writes it as `BOUND_LIMIT` (`@earendil-works/chord/sqlite`). SQLite's planner
+  reads a bare `LIMIT ?`'s value, so each bind expires the prepared statement and every run compiles it again (5 to
+  18 µs a run, about 15 for a first page with an `exists`); the unary plus keeps one prepared statement per text, whatever
+  the limit, and the planner plans without the limit's value. Every such statement Chord's and Durable's suites and
+  benches run has the same plan as with its limit as a literal (`benchmarks.md`, "A bound limit, compiled once"). A
+  limit that is a constant of its statement (a probe's `LIMIT 1`, a window's keyed lookup's `PAIRED_ROWS`) is a
+  literal in its text.
 - **The outbox (owner, 2026-10-26):** optional, `openStore(backend, ctx, { outbox: true })` (an omitted option keeps the
   persisted setting; switching needs an explicit `true` or `false`), persisted in the store's
   metadata (turning it on starts sync from an archive at the current `lastSeq`); a table in the store's backend,
@@ -1658,7 +1666,8 @@ Spec `host-keyed/spec.md` §2 to §5.
   serializes them and keeps activations' load phases out while one is exclusive; the operation holds the lines of
   every live owner (of host-keyed documents of the kind, of tables with a host column of it, of the archive's and
   stored records), reads what they hold of the address inside its commit step (documents through the step, live
-  queries re-run) and adopts it all in one `host.batch.commit` after `COMMIT`, as an ordinary commit (W1). The commit
+  queries re-run: chosen in the step, after its writes, so a read opened while the commit waited in the queue runs
+  too) and adopts it all in one `host.batch.commit` after `COMMIT`, as an ordinary commit (W1). The commit
   is admitted only while the caller's context is live; an object that cannot read an imported
   document fails alone.
 
@@ -1711,7 +1720,7 @@ successor; the last reader to leave closes the read. A shared read keeps nothing
 site, its context, its signal): each load has its own signal, and an overtaken or closed read's loads are aborted. So
 that equal arguments are one key, **a query's arguments are JSON only** (a `bytes()` leaf in their schema is refused
 at declaration, a value that is not strict JSON when the key is made) and **a builder reads them as canonical JSON does**: the order of an object's keys is no part of them
-(an order that matters is an array), and `-0` is `0`. Lists do not share their pages yet (`slices.md`, "Carry-over").
+(an order that matters is an array), and `-0` is `0`. Lists do not share their windows yet (`slices.md`, "Carry-over").
 
 **Named queries** (slice 14, `slice-14.md` §3): a `local` contract lists them, `members: { sessions:
 queries(SessionRow, { visible: argsSchema, one: argsSchema }) }`, the argument schemas part of the fingerprint. The
@@ -1737,32 +1746,121 @@ comment, the index its order and its condition's selective part run on; an `inAr
 another walks the order's index (measured: 2.3 ms instead of 0.07 ms at 10,000 rows), so every named query gets a
 plan test.
 
-**Lists** (slice 14, `slice-14.md` §4): `self.list(name, [[namedQuery, args]], { first })` returns `{ value, more }`:
-`value` is a `Watchable` of `{ rows, moreAfter }` (a state member), `more(ctx)` a method's body. "Load more" must
-send only the new rows, loaded rows must stay live, and a row that moves (a list by last touch) must leave no gap
-and no duplicate; a range by count cannot do that (when a row moves to the top, "the first 50" loses its old last
-row to no page). So a list's pages tile the query's order between fixed **bookmarks** (positions: the order
-columns' values): page 1 is `(start, b1]`, page 2 `(b1, b2]`, each one read of the store with its bounds, and the
-last page is open at its end while no row is known behind it. The open last page reads `first + 1` rows; when a run
-finds a row behind what it shows, its bound is fixed at its last shown row and `moreAfter` turns true until `more`
-opens the next page (`moreAfter` true may be stale: the `more` that loads nothing turns it false). A touched row
-leaves its page's range and enters the first page's: both run in that commit and the value changes by one move.
-Pages split and merge when their runs are adopted, from the rows just read, with no I/O (a page of more than two
-pages' rows is cut; neighbours with at most one page's rows together become one); a run belongs to the interval it
-read, so in a commit group a later run lands in whatever pages cover its interval after an earlier one's cut or
-merge, which then know its rows and whether it was cut by its limit. A failed page fails the list until a run of
-that page succeeds; arguments the builder refuses fail it until arguments build again, and nothing read before may
-heal either. A bounded page reads at most four pages' rows: a bulk write past that is cut, the rest of its range loads
-next, and the value ends at the cut meanwhile, a prefix, never a hole. A commit that touches several pages (a row
-moving from one to another) is one frame of the list: the value after the commit, diffed from the value before it.
-One list object per screen (a remote object
-with the screen's own id in its params); a re-hold sends everything it has loaded. The object keeps each list's
-bookmarks by the list's name across its attempts: a reload's successor opens the pages the list had and goes live
-once each ran, one frame; arguments that follow a value and a provider's restart reopen every page under its
-bookmark and switch in one frame (a `more` called while such a switch is pending or the provider restarts waits and loads behind
-the pages the list shows next), and so does a change of a column set's binding the query names (a publisher's migration may change every
-page's rows and order: the pages are never read again one by one); another order starts the list again with a first page. A keyed document's keys
-still have no live list. Lists over several named queries merged into one are carry-over (`slices.md`).
+**Lists** (slice 14, `slice-14.md` §4; decision "A list is its query's rows through one end", ERNDL-1177):
+`self.list(name, [[namedQuery, args]], { first })` returns `{ value, more }`: `value` is a `Watchable` of `{ rows,
+moreAfter }` (a state member), `more(ctx)` a method's body. A list is **the query's rows from the start of its order
+through one end** (a position: the order columns' values), or all of them while it has none; `moreAfter` is "it has an
+end" (true may be stale: the `more` that loads nothing turns it false; false never is). After every commit the value is
+exactly those rows as the commit left them, one frame per commit that changed it. So a loaded row leaves only when it
+left the query (deleted, no longer matching, its joined row gone), moved behind the end, or the arguments changed; never
+because rows arrived, never by a count, never for one frame and back. (Coming with ERNDL-1242, ERNDL-1180's option C: a
+list nobody follows has no window, so its rows also go then; until it lands, a list runs while its object lives.) A list
+that shows everything takes every row that arrives, in front, between or behind; every row a commit brings into the
+range is in that commit's frame (no cap: what a commit reads follows what it wrote).
+- **The end** is set by the first run (with more than `first` rows: the `first`-th row's position; else none) and by
+  `more` (the next `first` rows behind it, the end moved to the last of them, or gone when none follows); deleting or
+  moving the row it was taken from changes nothing.
+- **One read, a window** (`store/window.ts`): its first run reads `first + 1` rows. A commit that writes a table the
+  query uses follows its written rows: per written row, the query's own statement restricted to the rows it pairs
+  with (`ReadPlan.paired`: `t.key = ?`, or the joined columns, through the end, no order), applied to the rows the
+  window has as splices; nothing for a delete or an update of no used column outside the window, nothing for a row of
+  another bucket. A key written twice in a transaction is asked once: the database says what the writes left. Cost
+  per written row: one keyed statement returning its paired rows, never the list's length. A write that names no row
+  (`updateWhere`, `deleteWhere`, host data), a pairing that is not keyed or not stable, a written row that pairs with
+  more than 8 rows (the statement reads at most 9, `PAIRED_ROWS`), or more written rows in one step than
+  `max(8, rows / 8)` run the window through its end instead (all its rows, no limit). These two numbers are no caps
+  (past them the window is read whole, as correct): they are where following stops paying. A keyed statement costs
+  about what 3 to 5 rows of a run cost in the store (2.5 µs against 0.73 to 0.77 µs a row of six columns,
+  `bound-limit.ts`, ERNDL-1297; 2.0 µs against about 0.4 µs a row of a narrower table, ERNDL-1177 round 7, less the
+  statement's compile its runs then paid), and a run of a list also decodes and diffs every row it has; so a step
+  follows up to an eighth of the window's rows, and a written row that pairs with many (a partner row many rows join)
+  is no keyed change of a few rows.
+- **Only the changed rows are touched (D61, ERNDL-1177)** (`store/window-rows.ts`):
+  - **Rows and splices.** The window keeps its rows in the query's order, by key, and by the value each pairs with in
+    another table. The rows a written row changes are found by key (the rows of its key, or that pair with it), their
+    places by a binary search in the order, and the change is a list of splices (at a place: the rows taken out, the
+    rows put in). A run (a first page, a restore, a fallback) reads whole, and the list decodes and diffs it whole; a
+    `more`'s load appends its rows as one splice.
+  - **What the splices change.** The adopted rows' maps (by key, at adoption); the keys the commit index files the
+    window by (the keys put in are filed; the keys an adopted splice took out are unfiled unless a view still kept,
+    the group's not adopted yet, has them; a group's own view of the keys it touched goes when the group is adopted or
+    dropped); the list's decoded rows (only the rows put in are decoded; the rows taken out leave them); and the
+    list's frame: within a splice, the rows of keys it takes out and puts back that keep their order relative to each
+    other stay where they stand (the most such rows: a longest increasing run, O(k log k) for the splice's k rows), each
+    sent as its own diff at `["rows", i]` (nothing when it decodes to the same row); the other rows taken out and put
+    in (rows gone, new rows, a row that moved past the ones that stay) are splices, `["p", ["rows"], at, removed,
+    rows]`. No whole-value diff.
+  - **The one O(n) term (D70).** Per list and committed batch the run's row array and the value's rows array are each
+    one flat copy of the new array (never per row: one copy whatever the splices). The value is a JSON array its
+    readers keep (immutable by convention: a watch's `before`, a reader holding the old value); removing the copy would
+    change the list's value type, an API change. Measured (`test/bench/list-heap.ts`, `benchmarks.md` "Lists through
+    one end"): 3 to 4.5 µs per 1,000 loaded rows per list and commit (one list: 63 µs a message at 10,000 loaded rows,
+    34 µs at 50; 35 lists of 10,000: 1.7 ms).
+  - **Commit groups.** A later step of a group reads the window as the group's earlier steps left it: their changes
+    laid over the rows before the group, kept with the group's backend transaction, so the adopted rows change only
+    when a run is adopted (in commit order), a rolled-back group's changes are dropped with it, and a refused step's
+    run is released at once.
+  - **What a list keeps.** Its value, and while it has a window, the rows the value was made from: a list that failed
+    or switched lets go of the window it was made from (its rows, their decoding, its provider's query) and keeps its
+    last value alone.
+- **`more`** asks the window for `first` rows behind its end and resolves once the list shows the rows it asked for (or
+  switched to other arguments or ended).
+  - **Whose request.** A request is asked of the window the list reads (or is about to) when `more` is called, not when
+    an earlier call's load is done: two calls on A are A's, whatever the list reads by then. It belongs to the read it
+    was asked of (`host/list-requests.ts`) and lives above the read's registration and the window (a binding that
+    changes, a table that is held while a migration runs: the next window is opened with it): a new window of the same
+    read (a binding that changed, a provider restarted with the same query and order) takes it over and its first run
+    reads a first page and a page per such request, a window of another read drops it, and one asked while the provider
+    restarts (no successor bound) is the successor's, whatever it reads. A request asked of a window that shows
+    everything is taken when it shows its rows (nothing to load: no turn in the queue).
+  - **Its place among the writes is its call.** A load in the store's commit queue, between commits
+    (`ChordStore.inLine`), takes it, queued at the point it is asked. The load the window queued last takes it while
+    nothing was queued after that load (a commit, a series, an export, a replay, an outbox switch, another load) and its
+    turn has not come; else a load of its own is queued then. So two calls with nothing queued between them share one
+    load and one frame; a request asked after a commit was queued is read after that commit; one asked while a load
+    reads is read before any commit queued after it. A load runs after every commit queued before it was adopted, so it
+    extends rows that are the database's and no commit comes between its read and its adoption (it waits as a commit
+    does, also behind an export that holds the queue); it reads only the rows behind the end for the requests it takes,
+    and one witness, appended to the rows the window has. A commit's step takes only the requests no queued load takes
+    (asked while the window's first load read, or left by a load that ran while the list was failed): a request with a
+    queued load is that load's, read at its place (the step follows the window, or runs it through the requests before
+    that load's). A load and the commits queued after it keep their order: a turn in line starts a new commit group.
+    One exception: a request carried into a new window (a binding change, a provider restarted with the same query and
+    order) is read at that window's first run, wherever it falls (a commit's run of the new window before the request's
+    load included): the switch reads the target again, from the end the list kept.
+  - **First loads.** A window's first load (a first page, a restore through a kept end) extends nothing and runs outside
+    the queue, as other reads do: until it has a result, every commit over the window's tables runs the window, and that
+    run's adoption drops a load that read before it; a request asked while it read is loaded after it.
+  - **When the list fails** while a call waits (a failed run or load, a row the mapping cannot read, a new target's
+    failed first run, arguments the provider refuses), the call rejects with the failure and its request stays. The
+    loads queued for the calls a failure rejected take nothing while the list stays failed, and still cover their
+    requests; a commit's run that heals the list before their turn lets them read at their place (so a failure and its
+    healing commit give the same list in one commit group or in two: a group's later step cannot know an earlier step's
+    adoption will fail). A request asked while those loads are suspended gets a load of its own (it never joins a
+    suspended one); once a heal resumes them, the load queued last takes the next request again (D77's rule). A request
+    no queued load covers is the next commit's run's, or the load of a request asked after the failure, which takes it
+    too (a `more` after a rejected one loads both pages). A call on a failed list that has an end asks too (rejecting
+    only if the list is still failed when its page would be shown); one on a failed list without an end rejects at once
+    and asks nothing.
+  - **The checkpoint.** The end the object keeps and the requests served by it are one checkpoint, taken once the list
+    shows the rows (a page whose rows cannot be mapped moves neither). A window's loads end with it, also when its
+    provider retires (its query's close): a load that fails late is aborted, no failure of the store.
+- **Arguments and restarts:** other arguments (canonical JSON) or another order open a first page; the holder sees the
+  old value until it ran, then one frame. The object keeps each list's end by its name across its attempts
+  (`ChordObject.listMemory`, with the table, order and arguments it is a position of): a restart of the list's object,
+  of its provider, or a change of a column set's binding the query names opens the window through the kept end,
+  exactly, and switches in one frame (a `more` called while such a switch is pending or the provider restarts waits
+  and loads behind the rows the list shows next). The kept end names the named query by the path the list's reader got
+  it through, three fields compared one by one: the provider object, the reference's `queries` member (none for an
+  object's own query read there) and the query's name. Another query of the same table, order and arguments, another
+  member exposing the same declaration, opens a first page; declarations reordered keep it. A failed run fails the
+  list until a run succeeds, and that run reads through where the last good run left the window (its end and the
+  requests it took): no loaded row leaves for a failure; arguments the builder refuses fail it until arguments build
+  again.
+- One list object per screen (a remote object with the screen's own id in its params); a re-hold sends everything it
+  has loaded. A keyed document's keys still have no live list. Lists over several named queries merged into one,
+  and windows shared by readers of the same target (ERNDL-1176) are carry-over
+  (`slices.md`).
 
 ### Watchables (owner, 2026-10-21; log "Watchable and one watch API", W1-W4)
 
@@ -2501,8 +2599,8 @@ type ReloadReport = {
   prepared: while it creates or migrates the table, other owners' reads over it are held, then compile again and
   run once; a column a read uses that is gone or retyped fails exactly that read (`invalid/args`), and a set exposed
   no more fails its reads `unavailable` until one serves it. A reader restarted in the same reload opens its reads
-  when the table is ready, showing `loading` meanwhile. A list's bookmarks are its object's, by the list's name:
-  the successor opens the pages the list had, and bookmarks of another order start it again.
+  when the table is ready, showing `loading` meanwhile. A list's end is its object's, by the list's name:
+  the successor opens the rows through it, and an end of another order or other arguments starts it again.
 - **Fates start in the plan's order**, removals first; the restarts' readiness and successors start once every fate
   started, so the requests they bind meet the new served types only.
 - **Old work** (decision "Reload restarts every affected object; old work finishes on old code", rule 2): the calls
@@ -3352,7 +3450,11 @@ loop. Chord has no stream type (it would need its own rules for drops, cancellat
   Harness; the object stays live. While no Harness is given the member keeps its last view. A failed first
   attachment fails the object `transient` as any activation's: `self.retryOn(harness)` wakes it on the next Harness
   (without it, it waits for its backoff). `registryReader`'s listener runs inside Chord's batch: it only wakes
-  Durable's scheduler (a Chord call there throws `invalid/reentrant`).
+  Durable's scheduler (a Chord call there throws `invalid/reentrant`). A followed source keeps of an attachment only
+  its `detach` (`FollowAttachment.detach: (this: void) => void`, called on its own), never the attachment: its first
+  value goes once a later one replaced it, in both forms (decision "A followed source keeps only its attachment's
+  detach", ERNDL-1289). The runtime keeps none either: Durable's mounts keep each observer's latest revision only, and
+  an adapter between them (p3's transcript follower) keeps only Durable's detach.
 - `HarnessModels` and `HarnessEnvironments` start with one contribution each, from the models and envs plugins'
   objects that own the natives; several providers or environment kinds are their `compose`. After a models reload
   the next request uses the new runtime; a running stream finishes on the old one.
@@ -3728,8 +3830,9 @@ before/after per hop: `apps/p2/docs/p3-reviews/v2-cost-model.md`.
 | contracts without events | nothing per binding: no event record on a reference, no event nodes on a remote binding, no taps on a hold, shared empty event names (measured against the commit before events, `benchmarks.md`: equal time, a few dozen bytes per binding for the added fields) |
 | a commit writing a table nothing reads live | one map lookup per written table |
 | a commit writing a table with reads (slice 14) | per read the skip test: a set lookup, then at most one keyed probe (about 4 µs through Chord, `benchmarks.md`); one run per read not skipped. Linear in the reads the assigned columns cannot rule out |
+| a commit a list's window follows (D61, D70) | per written row one keyed statement (`ReadPlan.paired`); per changed row a binary search for its place, a map update, a decode (rows put in) and one op; per list one flat copy of its row array and of its value's rows (the one O(n) term, the value being a JSON array readers keep: 3 to 4.5 µs per 1,000 loaded rows); no whole-value diff |
 | `exists` | one index probe per row tested |
-| a join | the own rows the own condition admits, one key lookup each, a sort when the order uses a partner column (a team page of 300: 0.4 ms a run) |
+| a join | the own rows the own condition admits, one key lookup each, a sort when the order uses a partner column (a team page of 300: 0.3 ms a run) |
 | a count | every row matching its condition, on each run |
 | an admitted object (slice 14) | its admission's references and derives; per change of a source one read of the decision (canonical JSON of an allowed value); one more attempt per changed value |
 | a route admission (slice 14) | one decision per (principal key, address) with holds; per denial a `release`, per allow after it one `ping` |

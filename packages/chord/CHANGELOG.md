@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- `FollowAttachment.detach` is `readonly detach: (this: void) => void`: Chord keeps only an attachment's `detach` and calls it on its own, never as a method of the attachment. An arrow or a function that does not use `this` passes as before; a runtime whose detach reads `this` binds it ([ERNDL-1289 Each re-admission of a hold retains ~3.7 KiB per holder (leak on regrant and rename)](https://linear.app/earendil/issue/ERNDL-1289)).
+
+### Added
+
+- `BOUND_LIMIT` (`LIMIT +?`) in `@earendil-works/chord/sqlite`: a limit bound as a parameter that SQLite compiles once; a bare `LIMIT ?` is compiled again at every run because the planner reads its value ([ERNDL-1297](https://linear.app/earendil/issue/ERNDL-1297)).
+
+### Changed
+
+- A list (`self.list`) is its query's rows from the start of its order through one end, or all of them while it has none: one read, a window, follows each commit by the rows it wrote ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A list that shows everything takes a row that arrives behind it (it set `moreAfter`); every row one commit brings into the range is in that commit's frame (the pages cut at four pages' rows and loaded the rest after) ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- Other arguments open a first page; a restart with the same arguments opens through the kept end; a restart into another named query opens a first page ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A write costs a list what it wrote, never its length: no run, one keyed lookup, one row at 50, 500 and 1,000 loaded rows (the pages ran 52 to 502 rows); a `more` reads only the rows behind the end (51 rows at 1,000 loaded, was 1,051) ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A followed commit touches only the rows it changed: splices found by key and placed by a binary search change the window, the commit index's keys and the decoded rows (only the rows put in are decoded), and the frame carries the splices' ops instead of a whole-value diff; per list and commit the row arrays are copied once (35 lists of 1,000 loaded rows, a message: 12.1 ms with the pages, 0.41 ms) ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A `more`'s request is asked of the window the list reads when it is called, and its page is read at that point among the queued writes: two calls with nothing queued between them load both pages in one load; a call after a queued commit reads its page after that commit, also when an earlier commit runs the window; after a failed page or list the pages asked before it load at their place once a commit healed the list, else at the next commit or a new call ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+
+### Fixed
+
+- Statements that bind a limit no longer make SQLite compile them at every run (5 to 18 µs per run, about 15 for a first page with an `exists`): live query runs, a list window's runs and loads, named-query and table pages, migration chunks, the documents engine's and the outbox's pages, export pages and telemetry's trace heads bind it as `BOUND_LIMIT`, and their plans are unchanged ([ERNDL-1297](https://linear.app/earendil/issue/ERNDL-1297)).
+- A followed source (`self.follow(attach)`, `self.follow(over, attach)`) no longer keeps its first value reachable for its attempt's life: it kept a closure over the whole attachment, and the form over a changing source stored its current attachment whole ([ERNDL-1289 Each re-admission of a hold retains ~3.7 KiB per holder (leak on regrant and rename)](https://linear.app/earendil/issue/ERNDL-1289)).
+- A list's exactly full first page no longer drops its last loaded row when rows arrive in front of it ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- Two writes of one transaction give the same list in either order, and a commit group publishes no frame without a row nobody wrote ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A list switched to other arguments reads a first page (it loaded every row in front of the old bookmark: 2,000 rows over 31 reads); a restart whose arguments changed no longer stays `loading` ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A `more` resolves once a run took its page: a commit overtaking the load, a held table or a binding change no longer lose it; a failed run heals through the last good end (it healed to a first page); a replaced window's late load failure no longer stops the store ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- A host data import or delete queued behind an export also runs the lists that switched to its rows while it waited (it chose its reads when it was queued); a refused or rolled-back one no longer leaves the rows it would have written filed under the live reads it ran; a list that failed or switched no longer keeps its closed window's rows and its provider's old query ([ERNDL-1177](https://linear.app/earendil/issue/ERNDL-1177)).
+- `followActiveLanguage` and `followActiveTheme` apply the user's `LocaleChoice` and `ThemeChoice` picks made before they start (a page or terminal opened after the pick shows it at once), not only later changes; a pick that leaves the theme as it is writes nothing at the start, so a start without a pick calls `changed` as often as before. A registry change their `changed` callback makes while they start is no longer missed; a stop while the pick is fetched, or from `changed`, leaves no write after it and no unhandled rejection; a `changed` that throws while they start rejects the start and leaves nothing following ([ERNDL-1291 Chord: followActiveLanguage ignores the language chosen before the page starts](https://linear.app/earendil/issue/ERNDL-1291)).
+
 ## [1.7.0] - 2026-11-27
 
 ### Breaking Changes

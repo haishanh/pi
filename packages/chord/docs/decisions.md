@@ -2580,7 +2580,8 @@ validation and copies the v2 kernel added around Delta.
   backend interface; a cap on a count; column-set versions; a substring filter in a query. Still to build of the
   slice: `slices.md`, "Carry-over". (Design §9, §10, §11, §21, §27, §29, §30; `slice-14.md`; `benchmarks.md`.)
 - **Slice 14, code review round 1 (2026-11-15; Opus, Sol, Astra, Fable; four blockers, each reproduced):** refines
-  the entry above. (1) **A run belongs to the interval it read.** A list's runs of one commit, and of a commit
+  the entry above. (1) **A run belongs to the interval it read** (for lists superseded by "A list is its query's rows
+  through one end", 2026-11-27: a list has one read). A list's runs of one commit, and of a commit
   group, are computed before any is adopted; a run for a page an earlier adoption cut or merged is applied to the
   pages covering its interval, which then **know its rows** (the skip test's knowledge is replaced with them) and
   keep **whether it was cut by its limit** (the rows behind are loaded, not assumed absent). The bug: a merged page
@@ -3831,6 +3832,89 @@ From `research/chord-on-durable-objects.md`, adopted for the Chord v2 kernel bec
   context). The owner's own window (`self.query`) is not shared. Lists come next (their pages shared while their
   bookmarks are equal).
 
+- **A list is its query's rows through one end (owner, 2026-11-27: yes to D1 to D6 of the joint list review,
+  `/tmp/list-design/joint-fable.md` §4 and `joint-astra.md`; ERNDL-1177; supersedes slice 14 §4's pages, cut, merge,
+  tail and overflow rules and "a run belongs to the interval it read" for lists):** the problem: a list's pages tiled
+  the order between bookmarks, and every bug found lived in that device (a full first page dropping its last row when
+  rows arrived in front, ERNDL-1177; one transaction's two writes giving another list by their order and a commit group
+  publishing a frame without an unwritten row, Astra; a switch loading every row in front of the old bookmark, Opus; a
+  restart staying `loading`). The rule: a list is the query's rows from the start of its order through one end position,
+  all of them while it has none; `moreAfter` is "it has an end". (D1) A list that shows everything takes a row that
+  arrives behind it. (D2) No cap: every row one commit brings into the range is in that commit's frame; the commit reads
+  what it wrote. (D3, built with ERNDL-1242, not yet) A list nobody follows has no window; followed again it opens a
+  first page. (D4, with ERNDL-1242) The marker is ERNDL-1180's option C, named `whileFollowed(schema)` by decision 141;
+  a marked reader nobody follows does not run at activation. (D5, with ERNDL-1242) A UI binding keeps its watch while
+  its component is mounted, hidden or not. (D6) Built now: one window per list (`store/window.ts`) following each commit
+  by key (the query's statement restricted to what a written row pairs with; a write it cannot follow runs it through
+  its end); other arguments open a first page; a restart with the same arguments, order and table opens through the kept
+  end, exactly. Next, with ERNDL-1176: one window per target shared by readers' ends. Measured
+  (`test/host/list-cost.test.ts`): a write in front, a touch or a rename of a loaded row costs no run, one keyed lookup
+  and one row at 50, 500 and 1,000 loaded rows (the pages ran 52 to 502 rows); a delete or a row of another bucket
+  nothing. Review round 2 (Opus, Astra, Fable) added, each with its reproduction as a test: a `more` waits for a run
+  that takes its request (a commit's adoption overtaking the load, a held table, a binding change carry it on); a warm
+  `more` reads only the rows behind the end (51 rows at 1,000 loaded, was 1,051), adopted only while no commit's run
+  waits; a failed run heals through the last good end; the kept end names the named query; a replaced window's loads are
+  aborted; a refused step's run is released; one transaction's written rows are followed in one pass (4,096 deletes: 8.4
+  million row visits before). Rounds 3 and 4: a `more`'s load runs in the store's commit queue between commits (a turn
+  there starts a new commit group), a window's first load outside it (an export that holds the queue must not keep a
+  list from opening); a named query is known by its object, the member that exposes it and its name; `more` rejects when
+  its rows cannot be shown (a failed run, a row the mapping cannot read, a new target's failed first run). Round 5: the
+  identity is the path the reader got the query through (provider, reference member, name, compared one by one, never a
+  joined text or a shared declaration's mutated name); the kept end and the requests it served are one checkpoint taken
+  once the rows are shown; a `more` asked of a pending window is its first run's; a `more` on a failed list with an end
+  still asks; refused arguments reject waiting calls; a closed window's queued `more` keeps nothing. Round 6: a request
+  belongs to the read it was asked of (`host/list-requests.ts`): a window of the same read takes it over, a window of
+  another read drops it, one asked while the provider restarts is the successor's; refused arguments keep it for the
+  same read; a window that shows everything takes it when it shows its rows. Round 7 (main session for the owner, D61
+  and D70, 2026-11-28; the rule "no O(n) walk where an index or a keyed read exists"): a followed commit touches only
+  the rows it changed (`store/window-rows.ts`). The window keeps its rows by order, key and pair; a commit's change is
+  splices found by key and placed by binary search; the splices alone change the adopted rows, the commit index's keys,
+  the decoded rows and the frame (splice ops; a row replaced where it stands as its own diff). The one O(n) term: one
+  flat copy of the run's row array and of the value's rows per list and committed batch (the value is a JSON array
+  readers keep; removing it would change the API). A commit group's later steps read the group's changes laid over the
+  rows before it, kept by the backend transaction (no undo). The window's progress is its own class (`store/window.ts`)
+  beside `Read`. A window's keyed lookup has its limit in the statement's text and no order (a bound `LIMIT ?` made
+  SQLite compile it at every run, about 10 µs more a lookup; see "A bound limit is `LIMIT +?`"). Round 8 (review round 7): the keys an adopted splice took out are unfiled by
+  delta unless a view still kept has them (a group's later whole step had left them filed under a closed read); a host
+  data change chooses its reads inside its step, after its writes; a `more`'s request is the window's it is called on,
+  at the call (two calls at once share one load); within a splice the most rows that keep their order stay where they
+  stand (their own diffs, none when unchanged) and the rest are splices; a failed or switched list lets go of its
+  window's rows and query; what a read keeps is one interface (`Keeper`: `Ranged` for ranges and counts, `Window`);
+  the follow's two thresholds stay, measured (a keyed lookup costs what 3 to 6 rows of a run do). Round 9 (review round 8; main
+  session for the owner, D77): a request's place among the writes is its call. A load in the commit queue takes the
+  requests asked while it was the last thing queued and its turn had not come; a request asked after anything was
+  queued behind it (a commit, a series, an export, a replay, an outbox switch, another load), or after its turn came,
+  queues a load of its own then (`ChordStore.inLine` says whether its work is still last: one field write per
+  enqueue). Ownership stays decided at the call, and two calls with nothing queued between them share one load and one
+  frame; a load that failed is not retried, a request asked after the failure gets its own load. A refused or
+  rolled-back host data change lets go of its runs.
+  Round 10 (review round 9; D86): a commit's step takes only the requests no queued load takes (the window learns from its open read the first request its oldest queued load takes, and runs through the
+  requests before it, or follows); a failure of the list (a failed run or load, a row the mapping cannot read) stops the
+  loads queued for the calls it rejected (D86, amended in round 11 by D89: they take nothing while the list stays failed
+  and still cover their requests; a commit's run that heals the list lets them read at their place, so a failure and its
+  healing commit give the same list in one group or two). A keeper's refresh is one async frame (`ReadRefresh` makes the run), and a window's adoption asks only its newest
+  queued load whether its requests are covered. A request carried into a new window by a binding change or a provider
+  restart is read at that window's first run, wherever it falls (the main session for the owner, D88): the switch reads
+  the target again; a new registration's window still carries the first request a queued load takes.
+- **A bound limit is `LIMIT +?` (main session for the owner, D83, 2026-11-29; ERNDL-1297):** SQLite's planner reads
+  the value bound to a bare `LIMIT ?`, so every bind of it expires the prepared statement and the next run compiles it
+  again: b1177's 11 µs against 0.9 µs a keyed lookup on slice-14's sidebar conditions was that compile, not another
+  plan (the bytecode differs by two opcodes). Counted with SQLite's authorizer: `LIMIT ?`, `LIMIT (?)`, `LIMIT ?2` and
+  `LIMIT :name` compile at every run; a literal, `LIMIT +?`, `LIMIT (? + 0)` and `LIMIT CAST(? AS INTEGER)` never.
+  Options: (a) the limit in the text, statements cached per distinct limit (keeps limit-dependent plans; a page's size
+  comes from its caller and a window's loads vary with the pages asked, so the shape's text cache and the backend's
+  statement cache would grow or churn); (b) `LIMIT +?`, one text per shape; (c) `(? + 0)` or `CAST`, as (b) but longer.
+  Taken: (b), one constant `BOUND_LIMIT` in Chord's SQLite facade (`@earendil-works/chord/sqlite`), used by every Chord
+  statement that binds a limit (a read's range, a table's pages, the documents engine's pages, the outbox, export,
+  telemetry's trace heads) and by Durable's `SqliteStorage` scans; a limit that is a constant of its statement (a
+  probe's `LIMIT 1`, `PAIRED_ROWS`, a first-row read) stays a literal. The planner no longer sees the value. D83's
+  condition, checked: every statement with a bound limit that Chord's and Durable's suites and benches run, 317
+  statements and 2,509 statement and limit pairs, has the same plan as with its limit as a literal (Chord's stores run
+  no `ANALYZE`). That is the comparison D83 asked for, not a replay of the bare `LIMIT ?`: SQLite looks at a bound
+  limit when it compiles, but a bare `?` bound a JS number (a REAL) does not plan as the integer literal does (Astra,
+  review round 1); the store binds numbers.
+  Guarded per read kind by a test counting compiles (`test/sqlite/helpers.ts`' `compileCounting`, where node:sqlite
+  has `setAuthorizer`).
 - **The commit index files only the keys that come or go (owner, 2026-11-26; ERNDL-1176 step 4 and its review by Opus,
   Astra and Fable):** a read's run is filed by walking only its key sets that changed (a set kept again, the same
   object, is not walked). Under a key several reads keep, they are candidates in the order they came to keep it (the
@@ -3933,6 +4017,27 @@ From `research/chord-on-durable-objects.md`, adopted for the Chord v2 kernel bec
   Fable's review): to `FollowSource` the form over a changing source is one attachment, so a plain follow pays nothing for
   it; its one new rule: a `failed` call fails the member until the next value, which replaces it whole (Durable
   never sends one: it ends its observer). `self.follow(attach)` keeps R4 otherwise.
+- **A followed source keeps only its attachment's detach (ERNDL-1289; main session, D27, reversible before the push;
+  Durable's part D92, D95, D118):** the problem: `FollowSource.attach` kept a closure over the whole attachment
+  `{ value, detach }` and the form over a changing source stored its current attachment whole, so every followed
+  source kept its first value reachable for its attempt's life, however often it changed (p3's things: one answers
+  record per workspace and caller; the transcript: its first conversation view). Bounded, one value per follow, but
+  held for nothing. Options: keep only `detach`; or leave Chord and accept one stale value per follow. Taken: Chord
+  takes the attachment apart and keeps `detach` alone, called on its own (also at a plain follow's end, which called it
+  as a method of its state); `FollowAttachment.detach` is `readonly detach: (this: void) => void`, so "called without
+  a receiver" is part of its type for functions and object literals (every known runtime passes an arrow: Durable's
+  observations, p3's things and transcript, the follow over a changing source, `node/app/folder-views.ts`, p2's
+  runtime; a class method reading `this` would still type-check, so a runtime binds it). The runtime must not keep it
+  either: Durable's `observeConversation()` and `observeTaskGraph()` kept each observer's first revision because
+  `observe()` held it in a local its `create` callback set, and every closure made in that scope (the guard's error
+  report, and `create`, which the release closure's scope kept) kept the scope for the observer's life. `attach` now
+  hands the first revision back, so no scope holds it; the mounts always kept only each observer's latest revision.
+  The release is also built in a method of its own, so an observer no longer keeps the attachment's context and
+  `create` either. GC tests fail on each old closure (`test/host/follow.test.ts` "GC"; Durable's
+  `harness-observers.test.ts`, values and contexts; p3's transcript worker test). Review round 1 (Astra) also fixed,
+  at the same handover: a reader that reused a mount while its window was read put it back after its last observer let
+  it go, missing the publications since (the mount is now looked up after the read), and the transcript follower kept
+  a withdrawn first observation's view while it waited for the next harness.
 
 ## Still valid from `target-design.md`
 
