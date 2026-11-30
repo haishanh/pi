@@ -136,6 +136,53 @@ slice spec's section citations are for orientation, not a reading limit (owner, 
   `host/follow.ts` (each attachment its own observer; a failed member retried with backoff; `follow_failed`;
   `chord.follow.attaches`), the `over` check (`followedOver`, also in staging); tests in `test/host/follow.test.ts`
   (the describes "over a changing source: …"); example 79.
+- **Builds staying current** (built 2026-11-29 with ERNDL-1292's shared entries, no slice of its own; the shared
+  entries removed again by ERNDL-1305, D149, decision "A plugin's shared entries are imported from the plugin the app
+  runs", reversed in part): changes during builds kept until each says what it used (`PluginWatcher.building`,
+  `built`), the readers of a removed plugin's directory marked and built (`markReaders`, also after a build made while
+  discovery changed), a directory replaced in place dirtying what was used beneath it; only the latest build started of
+  a facet publishing (`Plugins` `#latest`, D122); a failed build dirty until an apply ships a successful build, whatever
+  the hosts reported (`PluginWatcher.built`); an apply never shipping a facet a newer build replaced, its plugin given a
+  retry mark (`Plugins` `#rollout` through `#retryLeft`, `PluginWatcher.retry`); builds and records retired per facet
+  (`facetKey`, `facetKeys`); overlapping plugins refused (`discover.ts`, `PathOwners`); tests in
+  `test/node/plugins/plugins.test.ts`, `watcher.test.ts`, `discover.test.ts`, and `build.test.ts` (a bare import of
+  another loaded plugin refused without a dependency).
+- **A facade over named queries** (built 2026-11-29, no slice of its own; decision "A facade re-exposes a reference's
+  named queries", ERNDL-1290, D115): a `queries` member implemented with a reference's (`QueriesImplementation`,
+  `resolveQueries` and `ReferenceQueries.source` in `host/named-query.ts`), the member check of its listed queries'
+  schemas (`checkReexposed` in `host/members.ts`), reads resolved through every facade (`Attempt.queryMember`); the
+  tagged changes readers are told (`QueriesChange`, `QueryFollower` in `host/named-query.ts`; `Binding.followQueries`,
+  `Holder.queriesChanged`, `ChordObject.queriesChanged`), a facade's follows of its sources and its `gone` at its end
+  (`host/query-facade.ts`, `Attempt.#endFacade`), readers retiring (`Reading.retire`: `LiveQuery`, `List`); tests in
+  `test/host/named-query.test.ts` (the describes "a facade: …"); example 83; `test/bench/query-facade.ts`.
+- **Ticks in remote contracts** (built 2026-11-29, no slice of its own; decisions "Ticks replace grantable members and
+  flags", "Ticks across versions", ERNDL-1304, D149, D153): `ticks` in `remote(...)` replacing `grantable(...)` and
+  `flags` (`contracts/declare.ts`: `readTick`, `checkTickNames`; `contracts/ticks.ts`: closures and cycles
+  `versionTicks`, `tickMapping`, `ticksOf`; `contracts/images.ts`: images composed on first use from each version's
+  `tickStep`; `TickData`, `tickNames`, `grants`, `tickStep` and `ContractData.given` in `contracts/contract.ts`; the normal form in `fingerprint.ts`), `TickName` and
+  `GrantedName`, `evolve`'s tick edits and the end-of-version checks (`contracts/evolve.ts`), an older version's
+  granted set (`grantedAt`, `grantIndexes` in `contracts/contract.ts`; `Target.grantedFor` in `host/reference.ts`,
+  `host/object.ts`, `remote/remote-object.ts`), admission by tick closures (`host/admission.ts`: closure masks, one
+  expanded set per closure), staging's admission fingerprint over the ticks (`host/staging.ts`), `bound.granted`
+  indexing ticks and given members (protocol 4, D181); the grantable model test generating tick edits
+  (`test/host/grantable-model/`); examples 77 (rewritten) and 85.
+- **A base change asks for a restart, naming the files** (built 2026-11-29, no slice of its own; decision "A base
+  change answers restart needed", ERNDL-1294): `Plugins.changedBase(context)` in `node/plugins/watcher.ts` (the
+  differing base files and the source files new in a base directory, after a sweep and the comparisons under way; the
+  start's inventory owns the new ones; a file a base read and a plugin uses marks both; a comparison never held by a
+  pipe at a base path; a root the app marks `installed`, and a plugin it links, unwatched, D210); every tracked file
+  read and compared with each reader's hash by an apply, no timestamps, new directories tracked with the listing that
+  named their files, every build discovering again in full (D191) with the sweep's rules (its calls through the limiter
+  until the close, a call without a descriptor no answer, D207), so every save before it counts, reads bounded (D136,
+  D154,
+  D172, D179; `node/plugins/fingerprints.ts`, `content-reads.ts`, `Plugins.apply` answering `restartNeeded`); the app kit's
+  `applyChanges` waiting for `baseWatched`, and a base that did not build recorded as never built (`node/app/app.ts`);
+  the base child, one per request, for base builds and scans, killed at its context's abort
+  (`node/surfaces/base-process.ts`, `base-child.ts`); `node/surfaces/node-base.ts` (`nodeBaseInputs` in the child, a
+  missing static import gone, `editedSince`; exported from `chord/surfaces`); the surfaces' context and `close()` (the
+  kit ends their context before the HTTP drain); the scripts objects' tagged state (`src/surfaces/scripts.ts` version
+  2) followed by `self.follow` (`node/surfaces/current.ts`, `surface-build.ts`); `published.ts` encoding a plugin's
+  files once; example 86; `test/bench/surfaces.ts`.
 - **Chord's shared code** (upstream pi): `src/watch.ts` (`Watch`, `NativeWatch`, `WatchHandle`, `WatchEnd`,
   `NativeWatchable`), Delta (`track`, `diffRevisions`, `applyImmutable`, encoders, `PendingOps`, `appendText`),
   context, JSON, output, SQLite drivers.
@@ -185,6 +232,7 @@ pattern, no code. Decided cuts are noted where they apply.
 | 3 | `load([{ name, facet }])` with static facets; start barrier (host-lifetime objects live before `load` resolves) | 1 (failed plugins reported: 2) |
 | 3 | `connect`, `accept`, memory link pair, incarnations in the handshake, protocol-version handshake | 3a |
 | 3 | host kinds, addresses, `route` (`authorize`, `resolve`), relayed holds and calls, re-resolve after a drop | 4a |
+| 3 | a resolve completing while its address is still suspended serves nobody (its link refused, the resolve result's `refused`; its rejection no failure, or a new resolve once the suspension was lifted for a holder; the last release alone refuses the link), `RouteHandle.recover`, `suspend`'s answer; §23: a stop asked during a start is that start's stop (the workers keep only route-decided stop state), the rollout recovers; example 82 | after 15 (ERNDL-1293) |
 | 3 | IPC and WebSocket links, trusted links, the ack-clocked window per origin (K unacked state messages, pending queues, call window N per origin), relays with flow control per origin (`origin`, `closed`, senders FIFO), heartbeat | 4a |
 | 3 | call windows by trust (`callWindow`, none announced on trusted links, optional `hello.calls`), relays honouring each upstream window (relayed calls queued per upstream link and origin); the event window per link and origin (`eventWindow`), event tickets, relays forwarding and filtering events without acks of their own | events |
 | 3 | timeouts: `closeTimeout`, call drain, `readyTimeout` (C13: two host timeouts) | 2 |
@@ -199,8 +247,10 @@ pattern, no code. Decided cuts are noted where they apply.
 | 5 | version and fingerprint match at acquisition; reserved member names (`then`, `release`, `state`, `retry`) | 1 |
 | 5 | `remote` types, identity with principal key, calls checked against the binding | 3a |
 | 5 | grantable members and flags (`grantable`, `flags`, `GrantableName`), `allow({ granted })`, builders called only if granted, `forbidden` for a member not granted; variants removed | 15 |
+| 5 | ticks replacing grantable members and flags (`ticks`, closures, `TickName`, `GrantedName`, `ticksOf`), `allow({ granted })` naming ticks, the normal form with ticks; `evolve`'s tick edits, `tickMapping`, an older consumer's granted set | ticks (ERNDL-1304) |
 | 5 | `accepts` mappings at runtime (old consumers), keyed members per key, `contract_mismatch` | 7b |
 | 5 | event members (remote `events`, local `event(schema)`), `EventMember`/`EventSource`/`EventSubscription`, the member check for event members | events |
+| 5 | followed state members (`listOf(Row)`, `whileFollowed(schema)`, also given by a tick), `VersionData.followed`, their node in the normal form, the list rule (a plain member reaches no followed source: a `self.list` value or a reference's followed member, at activation and staging) | ERNDL-1242 |
 | 6 | lifecycle, one object per identity, lifetime from kind and params (Q-A), factory, activation, ending | 1 |
 | 6 | failure causes, backoff per identity, dependency recovery (R18) | 2 |
 | 6 | `retryOn` | 8 (first independently living source: registries) |
@@ -214,6 +264,7 @@ pattern, no code. Decided cuts are noted where they apply.
 | 7 | `ref.state` (tagged), `ref.retry()`, `host.hold`, calls parking, failed references | 3b |
 | 7 | getters wait through `waiting`; `host.hold` throws only for invalid params | 7a |
 | 7 | a reference's grantable members (optional, there while granted or before it was first live) and `granted` | 15 |
+| 7 | `granted` as ticks and the members they give; an older consumer's `granted` read back through the history | ticks (ERNDL-1304) |
 | 7 | `state: false` (C8: cut) | - |
 | 7 | remote references of one host sharing one wire hold (sharing key per path, seen members, a non-final release cancelling its own calls newest first, the private retry after `too_large/part`, the hold span as shared work; spec `shared-holds/design.md`) | shared holds |
 | 7 | optional dependencies as registries | doc (8) |
@@ -240,9 +291,11 @@ pattern, no code. Decided cuts are noted where they apply.
 | 11 | lists over one named query (`self.list`: the rows through one end, one window per list followed by key, `more`, the end across a reload; pages until ERNDL-1177) | 14 |
 | 11 | a followed commit touches only the rows it changed: splices by key and binary search, the commit index's keys and the decoded rows by the splices, a frame of splice ops; one flat copy of the row arrays per list and commit (D61, D70) | 14 (ERNDL-1177) |
 | 11 | lists over several named queries merged into one | 14 (carry-over) |
+| 11 | demand: follower counts per source passed on through derives, reference members and readers' arguments; the object follows its plain members and the readers no followed member alone reads; readers armed after activation resume or pause a microtask after their followers changed; a paused list has no window (D3); `openWhenValued`; availability as part of a source's state (`none`, a first failure told); object-level demand (holders' follows and older versions' plain members, followed by whichever attempt runs); the owner's own `self.query` pausing; an admission following its decision; nothing for a version without followed members | ERNDL-1242 |
 | 11 | the commit index: a commit skip-tests only the reads its writes can concern (buckets by equality, kept keys) | 15 |
 | 3 | why a link closed (`chord.links.closed { reason }`), a heartbeat close reported (`link_closed`); a stall leaves no holder live and old | 15 |
 | 11 | a reference's named queries made on first use | 15 |
+| 11 | a facade: a reference's `queries` member re-exposed (a subset with the owner's schemas, read as the owner's declaration, one read with its direct readers, moves across the owner's and the facade's restarts) | facade (ERNDL-1290) |
 | 6 | admission with a typed value (`admission`, `admit`, the watch table, staging's rehearsal, no jobs in an admitted object) | 14 |
 | 6 | `deny(reason, message?)`: a message as data for the person in the denial's `details.message` | 15 |
 | 3 | a route's admission (`RouteOptions.admit`, one decision per principal and address, the fence after a denial, `createWorkers`' `admit`) | 14 |
@@ -263,6 +316,7 @@ pattern, no code. Decided cuts are noted where they apply.
 | 20 | flows kept by their owner, the `steps` helper, the Questions service | doc (5); deferred decisions #9, #11 |
 | 21 | `host.reload`: staging, atomic commit, restarts with old work on old code, removal and re-serving | 7b, restart-only 2026-11-05 |
 | 21 | loading plugins (loader D), dev loop; the rollout across hosts is the app's (decision "Slice 7b's open points" (3)) | 7c |
+| 21, 23 | `PluginRuntime.runs`; a worker sends what it runs with `ready`, `reloaded`, `reload_failed`; the rollout decides at each worker's turn (a starting worker from its start message) and ships only a set it does not run; a start a rollout recovers loads that rollout's set, later rollouts ship to it once it started; the start timer covers the app's start hook; the crossing of reports and errors exported from `workers/child`; `test/bench/workers-rollout.ts` | after 15 (ERNDL-1296) |
 | 22 | message format, header schema, unknown ids, one message per commit per link, consumers apply ops, plugin errors | 3a |
 | 22 | relays, size limits per part, compression at the origin, adapted bindings get diffs | 4a (relays), 4b (limits, compression), 7b |
 | 22 | trace carriers (R5) | 9 |
@@ -274,9 +328,12 @@ pattern, no code. Decided cuts are noted where they apply.
 | 23 | HTTP (routes, wraps, responses as descriptions, request bodies, plugin sockets), workers; channels and chunked transfers stay owner patterns until a second user | 10 |
 | 23 | the app kit: `startServer`, `startWorker`, start-data objects, deny by default, sign-ins (`SignIns`), owner link and token file, device pairing, files (with chunked transfers), export and import per address, plugin roots and "apply changes", optional users, invite and ephemeral-login plugins | 13 |
 | 23 | web and TUI: base bundles, registered plugin scripts and the combined file, `WebScripts`/`TuiScripts`, `startPage` with the connection loop and in-place reloads, React bindings, the sandboxed terminal (launcher, sandbox, `TuiScope`), themes (`Themes`, `ThemeChoice`, CSS variables, terminal colours), CSS modules | 11 |
+| 21, 23 | a base change answers restart needed: `Plugins.changedBase` naming the files, an apply's sweep reading every tracked file so every save before it counts (D136, D172, D179; per reader, reads bounded, `compare_failed`: D154), the kit's `applyChanges` answering `restartNeeded`, a base that did not build recorded as never built, the start's inventory owning new base files, a base file a plugin uses marking both, roots marked `installed` and their links unwatched (D210), base builds and scans in the base child killed at close, the surfaces' context ended by the kit before the HTTP drain, `WebScripts`/`TuiScripts` v2 with a tagged building state followed by `self.follow`, a plugin's published files encoded once (no live rebuild: decision "A base change answers restart needed") | base changes (ERNDL-1294, 2026-11-29) |
 | 24 | Durable integration: `chord(fn, context)` (Q6), a `RegistryReader` over composed registries; the harness object and its model and env registries are p3's (base code, owner, 2026-10-27) | 8 (Chord parts), p3 |
 | 24 | `StoreStorage` | 6b |
 | 27 | versions table: contracts (L1 done), registries 8, documents 6, jobs 5, link protocol 3a | as listed |
+| 7, 22 | a reference's followed member (no value nor last value while unfollowed, no hydration), the consumer's follow counts per wire hold, `hold.follows` and the `follow` message with numbered follow sets, a `state` entry's `fresh` and a `bound` entry's `follows` echoing them (the fence), relays keeping the latest follows, `PROTOCOL_VERSION` 3 | ERNDL-1242 |
+| 27 | a member becoming followed or plain is an evolve edit (a plain version keeps it subscribed and demanded; its holders hydrate once it has a first outcome) | ERNDL-1242 |
 | 29 | telemetry spans, events, metrics, carriers | 9 (cost counters: every slice) |
 | 30 | cost guards per hop | every slice |
 
@@ -482,7 +539,9 @@ Left by the first part itself:
   recorded reference does not carry its contract's member kinds. The case: a wrong member name in a reload that
   should keep the old code.
 - **`evolve` and `accepts` edits for named queries**: the first released contract with a `queries` member that
-  changes. A `queries` member is carried over unchanged by `evolve` today.
+  changes. A `queries` member is carried over unchanged by `evolve` today. With them, a facade's re-exposed member
+  (ERNDL-1290) resolves only the names its current contract lists: an older consumer's names would have to be checked
+  there (`Attempt.queryMember`), and its member check compare the source's schemas at the consumer's version.
 - **A partner's row type in `map`** is `{ [column: string]: unknown }`: typed from the joined set when a second
   user asks.
 - `self.list`'s carry-over of the spec's §12 (opening at a given position, the spec's "bookmark", `more` towards the start, a live `moreAfter`,
@@ -498,11 +557,6 @@ Left by the first part itself:
 
 ### After slice 11
 
-- **A tagged "building" state for the scripts object** (review of f86677f79, Opus, 2026-11-26): before its surface
-  built, the scripts object shows `ScriptSet` with `base: ""`, which clients skip (`surfaces/client.ts`). A tagged
-  value (`{ kind: "building" } | { kind: "built", set }`) would say it in the type instead of a sentinel. With it, decide
-  what a client that reconnected during the build shows when the first push then fails: today it keeps its old code
-  silently until the next step's push sends the set.
 - **Small examples** (owner, 2026-10-30: the 7c examples are complete but complex): once HTTP, workers, web and TUI
   exist, a pass of small, easy-to-read examples, each showing one thing a plugin author or app does.
 
