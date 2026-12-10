@@ -14,6 +14,7 @@ const paths = [
 	"packages/ai/src/compat.ts",
 	"packages/ai/src/legacy-api-aliases.ts",
 	"packages/ai/src/auth/oauth/load.ts",
+	"packages/coding-agent/src/core/model-runtime.ts",
 	"packages/coding-agent/src/extensions/index.ts",
 ];
 
@@ -32,9 +33,11 @@ test("Node CLI catalogs and provider factories contain only the selected builtin
 	const output = pruneCliProviderModules(root, files);
 	const providers = output.get(resolve(root, "packages/ai/dist/providers/all.js"));
 	const catalog = output.get(resolve(root, "packages/ai/dist/models.generated.js"));
+	const modelRuntime = output.get(resolve(root, "packages/coding-agent/dist/core/model-runtime.js"));
 	assert.match(providers, /return \[githubCopilotProvider\(\),openaiCodexProvider\(\)\]/);
-	assert.doesNotMatch(providers, /amazonBedrockProvider|googleProvider|anthropicProvider/);
+	assert.doesNotMatch(providers, /amazonBedrockProvider|googleProvider|googleAiUltraProvider|anthropicProvider/);
 	assert.match(providers, /export \{\s*radiusProvider\s*\}/);
+	assert.doesNotMatch(modelRuntime, /googleAiUltraProvider/);
 	for (const provider of CLI_PROVIDERS) assert.ok(catalog.includes(`"${provider}":`));
 	assert.doesNotMatch(catalog, /"anthropic":|"google":|"radius":|AMAZON_BEDROCK/);
 	assert.deepEqual([...files], originals);

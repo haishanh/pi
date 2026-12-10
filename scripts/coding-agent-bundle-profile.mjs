@@ -7,6 +7,7 @@ import {
 	isFunctionDeclaration,
 	isIdentifier,
 	isImportDeclaration,
+	isNamedExports,
 	isObjectLiteralExpression,
 	isReturnStatement,
 	isVariableStatement,
@@ -25,6 +26,7 @@ const moduleNames = [
 	"packages/ai/dist/compat.js",
 	"packages/ai/dist/legacy-api-aliases.js",
 	"packages/ai/dist/auth/oauth/load.js",
+	"packages/coding-agent/dist/core/model-runtime.js",
 	"packages/coding-agent/dist/extensions/index.js",
 ];
 
@@ -79,7 +81,45 @@ export function pruneCliProviderModules(root, files) {
 							}
 						}
 						replace(statement, "");
+					} else if (
+						basename(path) === "all.js" &&
+						isExportDeclaration(statement) &&
+						!statement.moduleSpecifier &&
+						statement.exportClause &&
+						isNamedExports(statement.exportClause)
+					) {
+						const retained = statement.exportClause.elements.filter(
+							(element) => !disabledBindings.has((element.propertyName ?? element.name).text),
+						);
+						if (retained.length !== statement.exportClause.elements.length) {
+							replace(
+								statement,
+								retained.length > 0
+									? `export { ${retained.map((element) => element.getText(source)).join(", ")} };`
+									: "",
+							);
+						}
 					}
+				}
+				if (basename(path) === "model-runtime.js") {
+					const visit = (node) => {
+						if (
+							isArrayLiteralExpression(node) &&
+							node.elements.some((element) => element.getText(source).includes("googleAiUltraProvider"))
+						) {
+							const retained = node.elements.filter(
+								(element) => !element.getText(source).includes("googleAiUltraProvider"),
+							);
+							if (retained.length !== node.elements.length - 1) {
+								throw new Error("Unexpected googleAiUltraProvider registration shape");
+							}
+							replace(node, `[${retained.map((element) => element.getText(source)).join(",")}]`);
+							specialized++;
+							return;
+						}
+						node.forEachChild(visit);
+					};
+					visit(statement);
 				}
 				// ModelRuntime imports OpenRouter's catalog-personalization helper
 				// independently of its provider factory.
@@ -182,6 +222,7 @@ export function pruneCliProviderModules(root, files) {
 				"compat.js": 1,
 				"legacy-api-aliases.js": 0,
 				"load.js": oauthLoaders.size,
+				"model-runtime.js": 1,
 				"index.js": 1,
 			};
 			if (specialized !== expected[basename(path)]) throw new Error(`CLI bundle profile did not match ${path}`);
@@ -212,7 +253,10 @@ export function cliProviderProfilePlugin(root) {
 				modules = pruneCliProviderModules(root, files);
 			});
 			build.onLoad(
-				{ filter: /[/\\](?:all|openrouter|models\.generated|compat|legacy-api-aliases|load|index)\.js$/ },
+				{
+					filter:
+						/[/\\](?:all|openrouter|models\.generated|compat|legacy-api-aliases|load|model-runtime|index)\.js$/,
+				},
 				({ path }) => {
 					const contents = modules.get(path);
 					return contents === undefined ? undefined : { contents, loader: "js" };
