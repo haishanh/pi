@@ -32,11 +32,16 @@ export const messages = codingPlugin.messages({
 		make: "Make",
 		rail: "Projects and sessions",
 		openRail: "Projects and sessions",
+		collapseRail: "Collapse sidebar",
+		expandRail: "Expand sidebar",
+		resizeRail: "Resize the sidebar",
 		settings: "Settings",
-		settingsOf: (name: string) => `Settings of ${name}`,
+		globalSettings: "Global settings",
+		settingsOf: (kind: string) => `${kind} settings`,
+		settingsPath: "Settings path",
 		// The rail's top row.
 		new: "New",
-		railMenu: "More for the rail",
+		// The rail foot's things switch: what a press does.
 		showThings: "Show things",
 		hideThings: "Hide things",
 		older: (count: number) => `${count} older`,
@@ -101,8 +106,5 @@ export const messages = codingPlugin.messages({
 		hereNamed: (names: string, count: number) => (count === 1 ? `${names} is here` : `${names} are here`),
 		hereMore: (count: number) => `${count} more`,
 		hereShare: "Share",
-		hereMoreRows: "More",
-		hereNow: "Here now",
-		hereYou: "you",
 	},
 });

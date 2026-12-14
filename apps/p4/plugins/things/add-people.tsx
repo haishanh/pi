@@ -9,27 +9,26 @@
 
 import { Button, Text } from "@earendil-works/elanor-react";
 import type { PickerRow, Rung, ThingId, WorkspaceId } from "@earendil-works/p4/v1";
+import { RUNGS } from "@earendil-works/p4/v1";
 import {
 	PickRow,
 	RowList,
 	RowNote,
 	SheetFrame,
 	useAction,
+	useDialog,
 	useMessages,
 	useNarrowViewport,
-	useWatch,
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
 import { type ReactNode, useState } from "react";
-import { sessionWorkspace } from "./contract.ts";
-import { useDialog } from "./dialog.ts";
 import { ErrorLine } from "./error-line.tsx";
 import makeStyles from "./make-step.module.css";
 import { page, RUNG_WORD } from "./page-messages.ts";
 import { usePartyLabel } from "./party-label.ts";
 import { PartyPicker } from "./party-picker.tsx";
-import { RUNGS } from "./rungs.ts";
 import type { ShareTicks } from "./share-ticks.ts";
+import { INFO } from "./workspace-info.ts";
 
 /** Add people to `workspace` (or to `thing` there, living at `home`), for Share holder `share`. */
 export function AddPeople({
@@ -142,7 +141,7 @@ type Privacy = "goes" | "stays" | "unknown";
 /** The session whose agents `picked` names when the row sits outside it (`home`: where it sits), else none. */
 function outsideSession(picked: PickerRow, home: WorkspaceId): WorkspaceId | undefined {
 	if (picked.party.kind !== "agent") return undefined;
-	const session = sessionWorkspace(picked.party.session);
+	const session = picked.party.session;
 	return session === home ? undefined : session;
 }
 
@@ -168,9 +167,9 @@ function HeldPrivacy({
 	readonly session: WorkspaceId;
 	readonly children: (privacy: Privacy) => ReactNode;
 }) {
-	const held = useWorkspace(session);
-	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
-	if (held.kind === "loading" || (held.kind === "ready" && info === undefined)) return children("unknown");
+	const held = useWorkspace(session, INFO);
+	if (held.kind === "loading") return children("unknown");
+	const info = held.kind === "ready" ? held.held.data.info : undefined;
 	if (info?.present === true && info.private) return children("stays");
 	return children("goes");
 }

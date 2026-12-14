@@ -10,7 +10,7 @@ const B = "plugins/backup";
 const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1537: backup's device id is named pi.backup.device, never another plugin's brand",
-		file: `${B}/contract.ts`,
+		file: `${B}/own.ts`,
 		find: 'export type DeviceId = Brand<string, "pi.backup.device">;',
 		replace: 'export type DeviceId = Brand<string, "pi.providers.device">;',
 		tests: [`${B}/test/ids.test.ts`],
@@ -113,6 +113,13 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "",
 		tests: [`${B}/test/onboarding.test.ts`],
 		fails: "eventually: 0 did not pass",
+	},
+	{
+		rule: "the open sessions' sheet and its lines draw only for their own changes",
+		file: `${B}/backup-settings.tsx`,
+		find: "const SessionLine = memo(function SessionLine(",
+		replace: "const SessionLine = (function SessionLine(",
+		tests: [`${B}/test/backup-settings.test.tsx`],
 	},
 ];
 

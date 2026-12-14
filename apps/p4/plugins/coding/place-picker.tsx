@@ -8,20 +8,19 @@
 // root and their changes reach the page only then.
 
 import { Button, Stack } from "@earendil-works/elanor-react";
-import { type KindName, Pi, SessionWorkspace, type WorkspaceId } from "@earendil-works/p4/v1";
+import { type KindName, matchesWords, Pi, type WorkspaceId } from "@earendil-works/p4/v1";
+import { SessionWorkspace } from "@earendil-works/p4/v1/sessions";
 import {
 	CheckIcon,
 	ChoiceList,
 	ChoiceRow,
 	KeyboardArrowDownIcon,
-	matchesWords,
 	PickerShell,
 	SearchField,
 	useKindIcon,
 	useMessages,
 	useNames,
 	useRolePlaces,
-	useWatch,
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
 import { useMemo, useState } from "react";
@@ -40,6 +39,9 @@ type Place = {
 	readonly text: string;
 };
 
+/** What the trigger reads of the chosen place. */
+const INFO = ["info"] as const;
+
 /** The picker (see the file's head): `value` the chosen place, `root` the top of the list. */
 export function PlacePicker({
 	root,
@@ -52,8 +54,8 @@ export function PlacePicker({
 }) {
 	const { t } = useMessages(messages);
 	const names = useNames();
-	const held = useWorkspace(value);
-	const chosen = useWatch(held.kind === "ready" ? held.ref.info : undefined);
+	const held = useWorkspace(value, INFO);
+	const chosen = held.kind === "ready" ? held.held.data.info : undefined;
 	const iconOf = useKindIcon();
 	const Icon = chosen === undefined ? undefined : iconOf(chosen.kind);
 	return (

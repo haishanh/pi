@@ -13,9 +13,7 @@ export const messages = subagentsPlugin.messages({
 		hiddenLine: "Disabled here: agents here and below start no subagents (messages already sent still arrive).",
 		tickUse: "Start and message subagents",
 		// The bar above the main conversation's composer and its list.
-		moreRunning: (count: number) => (count === 1 ? "1 more running" : `${count} more running`),
-		subagents: (count: number) => (count === 1 ? "1 subagent" : `${count} subagents`),
-		archivedCount: (count: number) => `${count} archived`,
+		moreSubagents: (count: number) => (count === 1 ? "1 more subagent" : `${count} more subagents`),
 		listTitle: "Subagents",
 		filter: "Filter by name",
 		main: "Main",
@@ -34,6 +32,7 @@ export const messages = subagentsPlugin.messages({
 		more: (name: string) => `More for ${name}`,
 		archive: "Archive",
 		restore: "Restore",
+		unavailable: "Not available",
 		// A subagent's breadcrumb, the title of a session view bound to it.
 		back: "Back to the main conversation",
 		// The subagent tool's card.

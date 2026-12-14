@@ -21,6 +21,7 @@ import {
 	agentTool,
 	BACKGROUND_CONTEXT,
 	type Context,
+	type Provider,
 	reportError,
 	type SessionId,
 	type TableItem,
@@ -30,27 +31,25 @@ import {
 	createModels,
 	type ExecutionEnv,
 	type Extension,
-	type HarnessEffects,
-	type HarnessLocation,
-	type HarnessPart,
-	type HarnessTool,
-	type HeldThing,
-	type Holding,
-	type InterfaceHarness,
-	interfaceSlot,
-	type KindPart,
-	type KindToolsEntry,
 	type Models,
 	type PromptSection,
-	type Provider,
 	type Registry,
-	type SessionObjects,
-	type ThingHarness,
 } from "@earendil-works/p4/v1/worker";
+import type { Holding } from "./contract.worker.ts";
 import { GivenWaits } from "./given-waits.ts";
+import type {
+	HarnessEffects,
+	HarnessLocation,
+	HarnessPart,
+	HarnessTool,
+	HeldThing,
+	SessionObjects,
+} from "./harness-part.ts";
 import { installedTool } from "./installed-tool.ts";
 import { Installs, type Own } from "./installs.ts";
 import { pairState } from "./pair.ts";
+import { type InterfaceHarness, interfaceSlot, type KindPart, type ThingHarness } from "./thing-harness.ts";
+import type { KindToolsEntry } from "./thing-tools.ts";
 import { type ToolNaming, toolNameRefusal, verbRefusal } from "./tool-names.ts";
 import { Completion } from "./waits.ts";
 
@@ -130,6 +129,7 @@ type Given = {
 /** What a slot's extension is built from. */
 type Built = {
 	readonly namespace: Extension["namespace"];
+	readonly namespaces: Extension["namespaces"];
 	readonly tools: readonly HarnessTool[];
 	readonly hooks: Extension["hooks"];
 	readonly tasks: HarnessPart["tasks"];
@@ -228,7 +228,10 @@ export class AgentParts {
 	#providers: readonly (readonly [string, readonly Provider[]])[] = [];
 	/** The tools waiting for a thing to be given (`SessionObjects.given`). */
 	readonly #waits: GivenWaits;
-	/** What was reported already (`<key>:<why>`), so a kind that stays broken is reported once. */
+	/**
+	 * What was reported (`<key>:<why>`) and has not worked since: a kind that stays broken is reported once, one that
+	 * works again and then breaks is reported again.
+	 */
 	readonly #reported = new Set<string>();
 
 	/**
@@ -277,6 +280,7 @@ export class AgentParts {
 				continue;
 			try {
 				const env = await given.result.env(location, context);
+				this.#worked(kind, "env");
 				if (env !== undefined && current()) return env;
 			} catch (error) {
 				if (context.abortSignal?.aborted === true) throw error;
@@ -516,6 +520,7 @@ export class AgentParts {
 			// Attached before the give is current: a refresh it asks for at once is taken by the apply's next round.
 			given.stop = result.again?.(() => this.#refresh(kind, given));
 			given.result = result;
+			this.#worked(kind, "part");
 		} catch (error) {
 			// A kind's part is another plugin's code: its failure gives that slot nothing of it, the others keep theirs.
 			this.#report(kind, "part", error);
@@ -585,7 +590,7 @@ export class AgentParts {
 		const hooks = entry?.hooks === undefined ? partHooks : [...(partHooks ?? []), ...entry.hooks];
 		// A tool in a namespace of its own (an MCP server's) needs none of its slot's.
 		const codeMode = tools.some((tool) => tool.direct !== true && tool.namespace === undefined);
-		return { namespace, tools, hooks, tasks: given.tasks, result, codeMode };
+		return { namespace, namespaces: result.namespaces, tools, hooks, tasks: given.tasks, result, codeMode };
 	}
 
 	/**
@@ -607,6 +612,7 @@ export class AgentParts {
 				verbs.map((tool) => ({ ...tool, name: agentTool(kind, tool.name) })),
 				{ kind: "free" },
 			);
+			this.#worked(kind, "tools");
 		} catch (error) {
 			this.#report(kind, "tools", error);
 		}
@@ -672,6 +678,7 @@ export class AgentParts {
 				() => {
 					if (this.#running.get(kind) !== effect) return;
 					effect.ran = true;
+					this.#worked(kind, "effect");
 					// The slot is live with this part and objects: a gone slot or a new part or pair ended the effect.
 					const live = this.#given.get(kind);
 					if (live?.full === undefined) return;
@@ -731,7 +738,10 @@ export class AgentParts {
 		// Called inside the async function, so a synchronous throw is a rejection like any other; only gives with a
 		// `ready` are waited for.
 		(async () => given.result.ready!(context))().then(
-			() => done.complete(),
+			() => {
+				this.#worked(kind, "ready");
+				done.complete();
+			},
 			(error: unknown) => {
 				if (context.abortSignal?.aborted !== true) this.#report(kind, "ready", error);
 				done.complete();
@@ -778,12 +788,18 @@ export class AgentParts {
 		this.#composed();
 	}
 
-	/** Reports `error` about `key` once per `why`. */
+	/** Reports `error` about `key` once per `why` until that works again (`#worked`). */
 	#report(key: string, why: string, error: unknown): void {
 		const reported = `${key}:${why}`;
 		if (this.#reported.has(reported)) return;
 		this.#reported.add(reported);
 		reportError(`p4 harness: session ${this.#session}: ${key}`, error, BACKGROUND_CONTEXT);
+	}
+
+	/** What `key` does for `why` worked: its next failure is reported again. */
+	#worked(key: string, why: string): void {
+		// Nothing reported (the usual case): no key made per call that worked.
+		if (this.#reported.size > 0) this.#reported.delete(`${key}:${why}`);
 	}
 }
 
@@ -853,6 +869,7 @@ function extensionOf(kind: string, built: Built, tasks: HarnessPart["tasks"]): E
 	return {
 		name: kind,
 		...(built.namespace === undefined ? {} : { namespace: built.namespace }),
+		...(built.namespaces === undefined ? {} : { namespaces: built.namespaces }),
 		...(built.tools.length === 0 ? {} : { tools: built.tools.map(installedTool) }),
 		...(sections === undefined ? {} : { sections }),
 		...(built.hooks === undefined ? {} : { hooks: built.hooks }),
@@ -860,16 +877,31 @@ function extensionOf(kind: string, built: Built, tasks: HarnessPart["tasks"]): E
 	};
 }
 
-/** Whether two builds give the same extension: the same namespace, tools, hooks, tasks and sections. */
+/** Whether two builds give the same extension: the same namespaces, tools, hooks, tasks and sections. */
 function sameBuilt(a: Built, b: Built): boolean {
+	const namespaces = a.namespaces ?? NO_NAMESPACES;
+	const others = b.namespaces ?? NO_NAMESPACES;
 	return (
-		a.namespace?.name === b.namespace?.name &&
-		a.namespace?.description === b.namespace?.description &&
-		a.namespace?.instructions === b.namespace?.instructions &&
+		sameNamespace(a.namespace, b.namespace) &&
+		namespaces.length === others.length &&
+		namespaces.every((namespace, i) => sameNamespace(namespace, others[i])) &&
 		sameList(a.tools, b.tools) &&
 		sameList(a.hooks, b.hooks) &&
 		sameList(a.tasks, b.tasks) &&
 		samePrompt(a.result.prompt, b.result.prompt)
+	);
+}
+
+/** No namespaces declared besides the tools'. */
+const NO_NAMESPACES: NonNullable<Extension["namespaces"]> = [];
+
+/** Whether `a` and `b` declare the same namespace, field by field (a part makes its namespaces anew at each call). */
+function sameNamespace(a: Extension["namespace"], b: Extension["namespace"]): boolean {
+	return (
+		a?.name === b?.name &&
+		a?.description === b?.description &&
+		a?.instructions === b?.instructions &&
+		a?.pending === b?.pending
 	);
 }
 

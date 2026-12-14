@@ -1,7 +1,7 @@
 // German catalog for pi.coding.
 
 import type { MessagesOf, Translation } from "@earendil-works/p4/v1";
-import type { messages } from "../../coding/messages.ts";
+import type { messages } from "@earendil-works/p4/v1/coding";
 
 export const catalog = {
 	namespace: "pi.coding",
@@ -32,10 +32,14 @@ export const catalog = {
 		make: "Erstellen",
 		rail: "Projekte und Sitzungen",
 		openRail: "Projekte und Sitzungen",
+		collapseRail: "Seitenleiste einklappen",
+		expandRail: "Seitenleiste ausklappen",
+		resizeRail: "Größe der Seitenleiste ändern",
 		settings: "Einstellungen",
-		settingsOf: (name: string) => `Einstellungen von ${name}`,
+		globalSettings: "Globale Einstellungen",
+		settingsOf: (kind: string) => `Einstellungen: ${kind}`,
+		settingsPath: "Einstellungspfad",
 		new: "Neu",
-		railMenu: "Mehr zur Seitenleiste",
 		showThings: "Dinge anzeigen",
 		hideThings: "Dinge ausblenden",
 		older: (count: number) => `${count} ältere`,
@@ -95,8 +99,5 @@ export const catalog = {
 		hereNamed: (names: string, count: number) => (count === 1 ? `${names} ist hier` : `${names} sind hier`),
 		hereMore: (count: number) => `${count} weitere`,
 		hereShare: "Teilen",
-		hereMoreRows: "Mehr",
-		hereNow: "Jetzt hier",
-		hereYou: "du",
 	} satisfies Partial<MessagesOf<typeof messages>>,
 } satisfies Translation;

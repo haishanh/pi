@@ -24,19 +24,10 @@ import {
 	createRegistry,
 	defineExtension,
 	defineTask,
-	defineTool,
 	type Extension,
 	fauxProvider,
-	type HarnessPart,
-	type HeldThing,
-	type Holding,
 	hook,
-	type InterfaceHarness,
-	interfaceSlot,
-	type KindPart,
-	type KindToolsEntry,
 	type Registry,
-	type SessionObjects,
 	ToolTask,
 } from "@earendil-works/p4/v1/worker";
 import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
@@ -51,8 +42,13 @@ import {
 	type Plugins,
 	type Tables,
 } from "../agent-parts.ts";
+import type { Holding } from "../contract.worker.ts";
 import { effectsOf } from "../effects.ts";
+import type { HarnessPart, HeldThing, SessionObjects } from "../harness-part.ts";
+import { defineTool } from "../harness-part.ts";
 import type { Own } from "../installs.ts";
+import { type InterfaceHarness, interfaceSlot, type KindPart } from "../thing-harness.ts";
+import type { KindToolsEntry } from "../thing-tools.ts";
 
 const testNames = plugin("test");
 
@@ -324,6 +320,24 @@ describe("the kinds' extensions", () => {
 		parts.apply(holdingOf({ b: [held("x")] }), tablesOf(table(true), NO_INTERFACES));
 		assert.deepEqual(names(), ["a"]);
 		assert.ok(errors.some((line) => String(line).includes("broken part")));
+	});
+
+	it("reports a part that stays broken once, and again when it breaks after working in between", () => {
+		const parts = agentParts();
+		const table = (fail: boolean) =>
+			partsOf({
+				b: () => {
+					if (fail) throw new Error("broken part");
+					return {};
+				},
+			});
+		const reports = () => errors.filter((line) => String(line).includes("broken part")).length;
+		parts.apply(holdingOf({ b: [held("1")] }), tablesOf(table(true), NO_INTERFACES));
+		parts.apply(holdingOf({ b: [held("2")] }), tablesOf(table(true), NO_INTERFACES));
+		assert.equal(reports(), 1, "broken twice in a row: once");
+		parts.apply(holdingOf({ b: [held("3")] }), tablesOf(table(false), NO_INTERFACES));
+		parts.apply(holdingOf({ b: [held("4")] }), tablesOf(table(true), NO_INTERFACES));
+		assert.equal(reports(), 2, "broken again after working: reported again");
 	});
 
 	it("installs code mode's slot, the always-installed ones, the kinds, and image fitting last", () => {

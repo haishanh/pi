@@ -27,6 +27,14 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "the allowlist's tools, a namespace's whole, code mode with them and subagent",
 	},
 	{
+		rule: "subagents: namespaces are granted whole: a member's own name grants nothing",
+		file: `${H}/tool-allowlist.ts`,
+		find: "(names.has(tool.name) && direct(tool))",
+		replace: "names.has(tool.name)",
+		tests: SETTINGS,
+		fails: "whole namespaces only",
+	},
+	{
 		rule: "subagents: code mode only when an allowlist names it or a namespace",
 		file: `${H}/tool-allowlist.ts`,
 		find: "names.has(CODEMODE_TOOL_NAME) || [...namespaces.values()]",
@@ -121,6 +129,13 @@ const MUTATIONS: readonly Mutation[] = [
 		file: `${H}/agent-parts.ts`,
 		find: "if (this.#reported.has(reported)) return;",
 		replace: "",
+		tests: PARTS,
+	},
+	{
+		rule: "§2: a kind broken again after its part worked is reported again",
+		file: `${H}/agent-parts.ts`,
+		find: 'given.result = result;\n\t\t\tthis.#worked(kind, "part");',
+		replace: "given.result = result;",
 		tests: PARTS,
 	},
 	{
@@ -853,10 +868,10 @@ const MUTATIONS: readonly Mutation[] = [
 	},
 	{
 		rule: "code mode: a tool behind it must declare structuredOutputSchema (the type)",
-		file: "plugins/things/contract.worker.ts",
-		find: "\treadonly direct?: undefined;\n\treadonly structuredOutputSchema: object;",
-		replace: "\treadonly direct?: undefined;\n\treadonly structuredOutputSchema?: object;",
-		tests: ["plugins/things/test/contract.worker.test.ts"],
+		file: "plugins/harness/harness-part.ts",
+		find: "\treadonly direct?: undefined;\n\treadonly structuredOutputSchema: S;",
+		replace: "\treadonly direct?: undefined;\n\treadonly structuredOutputSchema?: S;",
+		tests: ["test/things/contract.worker.test.ts"],
 		types: true,
 	},
 	{
@@ -875,10 +890,10 @@ const MUTATIONS: readonly Mutation[] = [
 	},
 	{
 		rule: "code mode: a tool gives neither deferred nor callers (the type)",
-		file: "plugins/things/contract.worker.ts",
-		find: 'Omit<ToolRegistration<P, D, C>, "deferred" | "callers"> & {\n\treadonly scope?: "main";\n\treadonly direct?: undefined;',
-		replace: 'ToolRegistration<P, D, C> & {\n\treadonly scope?: "main";\n\treadonly direct?: undefined;',
-		tests: ["plugins/things/test/contract.worker.test.ts"],
+		file: "plugins/harness/harness-part.ts",
+		find: 'Omit<ToolRegistration<P, D, C>, "deferred" | "callers" | "execute"> & {\n\treadonly scope?: "main";',
+		replace: 'Omit<ToolRegistration<P, D, C>, "execute"> & {\n\treadonly scope?: "main";',
+		tests: ["test/things/contract.worker.test.ts"],
 		types: true,
 	},
 	{
@@ -949,25 +964,25 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1485: a submit places the input as a pi.harness.input entry with its author",
 		file: `${H}/runtime.ts`,
-		find: "target.submit({ ...inputDraft(author, text, placed), requestId }",
-		replace: 'target.submit({ type: "input", content: inputDraft(author, text, placed).content, requestId }',
+		find: "target.submit({ ...inputDraft(author, expanded.text, placed), requestId",
+		replace: 'target.submit({ type: "input", content: inputDraft(author, expanded.text, placed).content, requestId',
 		tests: SENDERS,
 		fails: "placed as pi.harness.input with its author, the block first",
 	},
 	{
 		rule: "ERNDL-1496: a send's mentions are expanded after the one readiness, never before the holding",
 		file: `${H}/runtime.ts`,
-		find: "await ready(context);\n\t\t\trefuseEnded();\n\t\t\tconst expanded = mentions === undefined ? NO_MENTIONS : await mentions(deadline, context);",
+		find: "await ready(context);\n\t\t\trefuseEnded();\n\t\t\tconst expanded = mentions === undefined ? { text, mentions: NO_MENTIONS } : await mentions(deadline, context);",
 		replace:
-			"const expanded = mentions === undefined ? NO_MENTIONS : await mentions(deadline, context);\n\t\t\tawait ready(context);\n\t\t\trefuseEnded();",
+			"const expanded = mentions === undefined ? { text, mentions: NO_MENTIONS } : await mentions(deadline, context);\n\t\t\tawait ready(context);\n\t\t\trefuseEnded();",
 		tests: RUNTIME,
 		fails: "not before the holding came",
 	},
 	{
 		rule: "ERNDL-1496: a mention's images are fitted to the model before they are stored",
 		file: `${H}/runtime.ts`,
-		find: "const placed = await fittedImages(expanded, target, parts, runtime.value.images, context);",
-		replace: "const placed = expanded;",
+		find: "const placed = await fittedImages(expanded.mentions, target, parts, runtime.value.images, context);",
+		replace: "const placed = expanded.mentions;",
 		tests: RUNTIME,
 		fails: "the damaged image left out",
 	},
@@ -981,7 +996,7 @@ const MUTATIONS: readonly Mutation[] = [
 	},
 	{
 		rule: "ERNDL-1485: the sender block escapes every value",
-		file: `${H}/contract.ts`,
+		file: `${H}/own.ts`,
 		find: '.replaceAll(\'"\', "&quot;")',
 		replace: "",
 		tests: CONTRACT,
@@ -989,7 +1004,7 @@ const MUTATIONS: readonly Mutation[] = [
 	},
 	{
 		rule: "ERNDL-1485: the sender block orders its attributes per kind",
-		file: `${H}/contract.ts`,
+		file: `${H}/own.ts`,
 		find: '\t\t\t\t["kind", "agent"],\n\t\t\t\t["session", author.session],\n\t\t\t\t["name", author.name],',
 		replace: '\t\t\t\t["name", author.name],\n\t\t\t\t["session", author.session],\n\t\t\t\t["kind", "agent"],',
 		tests: CONTRACT,

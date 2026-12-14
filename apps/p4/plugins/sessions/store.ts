@@ -13,7 +13,6 @@ import {
 	and,
 	arr,
 	bool,
-	ConversationKey,
 	type Ctx,
 	EpochMs,
 	epochNow,
@@ -23,8 +22,6 @@ import {
 	inArray,
 	int,
 	invalid,
-	Location,
-	type MachineId,
 	method,
 	NO_TIME,
 	nul,
@@ -32,18 +29,19 @@ import {
 	opt,
 	type P4Principal,
 	PersonId,
-	type ProviderId,
 	queries,
 	query,
 	SessionId,
 	type Static,
 	str,
 	ThingId,
-	ToolsAllowlist,
 	type Tx,
 	union,
 	WorkspaceId,
 } from "@earendil-works/p4/v1";
+import type { MachineId } from "@earendil-works/p4/v1/environments";
+import { ConversationKey, Location, ToolsAllowlist } from "@earendil-works/p4/v1/harness";
+import type { ProviderId } from "@earendil-works/p4/v1/providers";
 import { ServerRuntime } from "@earendil-works/p4/v1/server";
 import {
 	AddAgent,
@@ -53,11 +51,10 @@ import {
 	ConversationSetting,
 	LocationOrNull,
 	ModelChoiceOrNull,
-	Report,
-	ReportAnswer,
 	RunState,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { Report, ReportAnswer } from "./own.ts";
 import { sessionsPlugin } from "./plugin.ts";
 import {
 	type AgentLine,
@@ -389,8 +386,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 					agentThing,
 					async (tx, row) => {
 						const { conversation, name, forkedAt, model, location, tools, reply } = agent;
-						const [taken] = (await tx.page(settings, named(agentThing, name), 1)).items;
-						if (taken !== undefined)
+						if (await holds(tx, agentThing, name))
 							throw invalid("args", `sessions: a subagent named ${name} exists already`, {
 								message: messages.message("agentNameTaken", name),
 							});
@@ -429,8 +425,14 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 							throw invalid("args", `sessions: ${agentThing}'s main conversation can't be archived`, {
 								message: messages.message("mainNotArchived"),
 							});
-						if ((await tx.get(conversations, { agentThing, conversation })) === undefined)
-							throw noConversation(agentThing, conversation);
+						const listed = await tx.get(conversations, { agentThing, conversation });
+						if (listed === undefined) throw noConversation(agentThing, conversation);
+						// A restored subagent takes its name back only while no other holds it (a one-shot frees its name).
+						const name = (await tx.get(settings, { agentThing, conversation }))?.name;
+						if (!archived && listed.archived === 1 && name && (await holds(tx, agentThing, name)))
+							throw invalid("args", `sessions: a subagent named ${name} exists already`, {
+								message: messages.message("agentNameTaken", name),
+							});
 						tx.update(conversations, { agentThing, conversation }, { archived: archived ? 1 : 0 });
 					},
 					ctx,
@@ -616,8 +618,9 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		/**
 		 * Records `person`'s use of `location` at `at` among their recent folders on its machine, the five newest by
 		 * `usedAt` kept: a use no newer than the folder's kept one changes nothing (a repeat, an older make arriving
-		 * late), and one older than all five kept, with the folder not among them, is not kept either (nothing newer is
-		 * evicted for it). The kept ones are read first (one page by `by_used`), then the writes.
+		 * late), and one ranked below all five kept (`recentOf`'s order: older, or as old with an earlier folder name),
+		 * with the folder not among them, is not kept either (nothing newer is evicted for it). The kept ones are read
+		 * first (one page by `by_used`), then the writes.
 		 */
 		async function used(tx: Tx, person: PersonId, { machine, folder }: Location, at: EpochMs): Promise<void> {
 			const kept = (await tx.page(recent, recentOf(person, machine), RECENT_FOLDERS)).items;
@@ -626,10 +629,23 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			// A full page was read: its last is the oldest.
 			const oldest = kept.length === RECENT_FOLDERS ? kept[RECENT_FOLDERS - 1] : undefined;
 			if (same === undefined && oldest !== undefined) {
-				if (at <= oldest.usedAt) return;
+				// Ranked as `recentOf` reads them: by time, then the later folder name first.
+				if (at < oldest.usedAt || (at === oldest.usedAt && folder <= oldest.folder)) return;
 				tx.delete(recent, { person, machine, folder: oldest.folder });
 			}
 			tx.put(recent, { person, machine, folder, usedAt: at });
+		}
+
+		/**
+		 * Whether a subagent of agent thing `agentThing` not archived holds `name` (names are unique among those; archived
+		 * ones may share one), read in `tx`: the rows of that name (index `by_name`; archived ones of a reused name are few).
+		 */
+		async function holds(tx: Tx, agentThing: AgentThingId, name: string): Promise<boolean> {
+			for await (const row of tx.rows(settings, named(agentThing, name))) {
+				const listed = await tx.get(conversations, { agentThing, conversation: row.conversation });
+				if (listed?.archived !== 1) return true;
+			}
+			return false;
 		}
 
 		/**
