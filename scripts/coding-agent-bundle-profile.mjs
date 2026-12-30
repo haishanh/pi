@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import {
 	isArrayLiteralExpression,
 	isCallExpression,
@@ -11,8 +11,8 @@ import {
 	isObjectLiteralExpression,
 	isReturnStatement,
 	isVariableStatement,
-} from "typescript/unstable/ast/is";
-import { API } from "typescript/unstable/sync";
+} from "typescript/ast/is";
+import { API } from "typescript/sync";
 
 export const CLI_PROVIDERS = ["github-copilot", "openai-codex"];
 export const CLI_APIS = ["anthropic-messages", "openai-completions", "openai-responses", "openai-codex-responses"];
@@ -33,24 +33,11 @@ const moduleNames = [
 // Specialize only the Node CLI bundle. The installed pi-ai library, SDK and Bun
 // entrypoints continue to use the complete provider catalog and API registry.
 export function pruneCliProviderModules(root, files) {
-	const configPath = join(root, "__pi_cli_bundle_profile__.json");
-	const config = JSON.stringify({
-		compilerOptions: { allowJs: true, noResolve: true, noLib: true, types: [] },
-		files: [...files.keys()],
-	});
-	const api = new API({
-		cwd: root,
-		fs: {
-			fileExists: (path) => (resolve(root, path) === configPath || files.has(resolve(root, path)) ? true : undefined),
-			readFile: (path) => (resolve(root, path) === configPath ? config : files.get(resolve(root, path))),
-		},
-	});
+	const api = new API({ cwd: root });
 	try {
-		const project = api.updateSnapshot({ openProjects: [configPath] }).getProject(configPath);
-		if (!project) throw new Error("Could not open CLI bundle profile project");
 		const result = new Map();
 		for (const [path, text] of files) {
-			const source = project.program.getSourceFile(path);
+			const { sourceFile: source } = api.createSourceFile(path, text);
 			if (!source) throw new Error(`Could not parse CLI bundle input: ${path}`);
 			const edits = [];
 			const disabledBindings = new Set();
@@ -67,13 +54,15 @@ export function pruneCliProviderModules(root, files) {
 						(basename(path) === "all.js" &&
 							providerModule &&
 							!CLI_PROVIDERS.includes(providerModule) &&
-							// Explicitly configured Radius gateways remain custom providers.
-							providerModule !== "radius") ||
+							// Explicitly configured Radius gateways remain custom providers, and
+							// model-data-generated-at provides catalog freshness metadata.
+							providerModule !== "radius" &&
+							providerModule !== "model-data-generated-at") ||
 						(apiModule && !CLI_APIS.includes(apiModule)) ||
 						(catalogModule && !CLI_PROVIDERS.includes(catalogModule)) ||
 						(specifier === "./llama/index.js") ||
 						(basename(path) === "openrouter.js" &&
-							!["../utils/model-operations.js", "./openrouter-api.js"].includes(specifier));
+							!(isExportDeclaration(statement) && specifier === "./openrouter-user-models.js"));
 					if (disabled) {
 						if (isImportDeclaration(statement)) {
 							for (const element of statement.importClause?.namedBindings?.elements ?? []) {

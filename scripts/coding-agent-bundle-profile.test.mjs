@@ -37,6 +37,7 @@ test("Node CLI catalogs and provider factories contain only the selected builtin
 	assert.match(providers, /return \[githubCopilotProvider\(\),openaiCodexProvider\(\)\]/);
 	assert.doesNotMatch(providers, /amazonBedrockProvider|googleProvider|googleAiUltraProvider|anthropicProvider/);
 	assert.match(providers, /export \{\s*radiusProvider\s*\}/);
+	assert.match(providers, /export \{\s*getBuiltinModelDataGeneratedAt\s*\} from "\.\/model-data-generated-at\.(?:ts|js)"/);
 	assert.doesNotMatch(modelRuntime, /googleAiUltraProvider/);
 	for (const provider of CLI_PROVIDERS) assert.ok(catalog.includes(`"${provider}":`));
 	assert.doesNotMatch(catalog, /"anthropic":|"google":|"radius":|AMAZON_BEDROCK/);
@@ -73,7 +74,7 @@ test("the Node CLI does not register the bundled llama.cpp provider", () => {
 test("OpenRouter personalization does not retain its provider factory or model catalog", () => {
 	const output = pruneCliProviderModules(root, inputs());
 	const openrouter = output.get(resolve(root, "packages/ai/dist/providers/openrouter.js"));
-	assert.match(openrouter, /function personalizeOpenRouterCatalog/);
+	assert.match(openrouter, /export \{\s*personalizeOpenRouterCatalog\s*\} from "\.\/openrouter-user-models\.(?:ts|js)"/);
 	assert.doesNotMatch(openrouter, /openrouterProvider|openrouter\.models|loadOpenRouterOAuth|lazyOAuth|openrouterImagesApi/);
 });
 
